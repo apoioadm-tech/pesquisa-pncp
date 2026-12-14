@@ -126,17 +126,18 @@ def buscar_itens_linhas_pncp(df_linhas, item_num=1, palavras_excluir=""):
     total = len(df_linhas)
     for idx, (_, r) in enumerate(df_linhas.iterrows()):
         cnpj, ano, seq = r.get("_cnpj", ""), r.get("_ano", ""), int(r.get("_seq") or 0)
-        if not (cnpj and ano and seq):
-            barra.progress((idx + 1) / max(1, total))
-            continue
-
         orgao = str(r.get("Razão Social do Órgão/Entidade da Contratação") or "")
         uf = str(r.get("Sigla UF da Unidade Compradora/Vendedora") or "")
         mun = str(r.get("Nome do Município da Unidade") or "")
         mod = str(r.get("Nome da Modalidade da Contratação") or "")
         obj = str(r.get("Descrição do Objeto da Contratação") or "")
         dt_pub = str(r.get("Data de Publicação no PNCP") or "")
-        link = str(r.get("_link") or f"https://pncp.gov.br/editais/{cnpj}/{ano}/{seq}")
+        link = str(r.get("_link") or (f"https://pncp.gov.br/editais/{cnpj}/{ano}/{seq}" if cnpj and ano and seq else ""))
+
+        # Pula a contratação se o próprio objeto já for refil, filtro, manutenção, etc.
+        if not (cnpj and ano and seq) or any(ex in obj.lower() for ex in excl):
+            barra.progress((idx + 1) / max(1, total))
+            continue
 
         status.info(f"Lendo itens do PNCP ({idx + 1}/{total}): {orgao[:45]}...")
         url_itens = f"https://pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/compras/{ano}/{seq}/itens"
