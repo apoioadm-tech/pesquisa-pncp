@@ -29,16 +29,24 @@ st.set_page_config(
 # ==========================================================
 st.markdown("""
 <style>
-    .stApp {
-        background-color: #F8FAFC;
-        color: #1E293B;
+    .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
+        background-color: #F8FAFC !important;
+        color: #0F172A !important;
     }
     [data-testid="stSidebar"] {
-        background-color: #FFFFFF;
-        border-right: 1px solid #E2E8F0;
+        background-color: #FFFFFF !important;
+        border-right: 1px solid #CBD5E1 !important;
+    }
+    [data-testid="stSidebar"] *, .stApp label, .stApp p, .stApp span, .stApp div {
+        color: #0F172A;
+    }
+    input, textarea, [data-baseweb="select"] > div, [data-testid="stFileUploaderDropzone"] {
+        background-color: #FFFFFF !important;
+        color: #0F172A !important;
+        border-color: #CBD5E1 !important;
     }
     .crfba-header {
-        background-color: #FFFFFF;
+        background-color: #FFFFFF !important;
         border: 1px solid #CBD5E1;
         border-left: 6px solid #0F2E52;
         border-radius: 8px;
@@ -46,24 +54,15 @@ st.markdown("""
         margin-bottom: 14px;
     }
     .crfba-title {
-        color: #0F2E52;
+        color: #0F2E52 !important;
         font-size: 1.35rem;
         font-weight: 700;
         margin: 0;
     }
     .crfba-sub {
-        color: #175275;
+        color: #175275 !important;
         font-size: 0.92rem;
         margin: 2px 0 0 0;
-    }
-    .stButton > button[kind="primary"] {
-        background-color: #0F2E52;
-        color: #FFFFFF;
-        border: none;
-    }
-    .stButton > button[kind="primary"]:hover {
-        background-color: #175275;
-        color: #FFFFFF;
     }
 </style>
 """, unsafe_allow_html=True)
