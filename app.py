@@ -978,6 +978,19 @@ def gerar_pdf_crfba(info, df_mapa, df_amostras, meses_filtro, ufs_filtro, logo_b
 # ==========================================================
 # EXPORTAÇÃO EXCEL COM LINKS CLICÁVEIS
 # ==========================================================
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+
+def limpar_dataframe_excel(df):
+    """Remove caracteres invisíveis de controle proibidos pelo Excel (.xlsx)."""
+    if df is None or df.empty:
+        return df
+    df_limpo = df.copy()
+    for col in df_limpo.select_dtypes(include=["object", "string"]).columns:
+        df_limpo[col] = df_limpo[col].apply(
+            lambda x: ILLEGAL_CHARACTERS_RE.sub("", str(x)) if pd.notna(x) and isinstance(x, str) else x
+        )
+    return df_limpo
+
 def gerar_excel_completo(info, df_mapa, df_amostras):
     buf = io.BytesIO()
     df_nota = pd.DataFrame([
@@ -992,10 +1005,15 @@ def gerar_excel_completo(info, df_mapa, df_amostras):
         {"Campo": "Valor Global Estimado (R$)", "Valor": moeda_br(df_mapa["Valor Total (R$)"].sum())}
     ])
 
+    # Higieniza todos os textos antes de enviar para o openpyxl
+    df_mapa_limpo = limpar_dataframe_excel(df_mapa)
+    df_amostras_limpo = limpar_dataframe_excel(df_amostras)
+    df_nota_limpo = limpar_dataframe_excel(df_nota)
+
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-        df_mapa.to_excel(writer, sheet_name="Mapa_Comparativo", index=False)
-        df_amostras.to_excel(writer, sheet_name="Memoria_Calculo_Amostras", index=False)
-        df_nota.to_excel(writer, sheet_name="Nota_Tecnica_CRFBA", index=False)
+        df_mapa_limpo.to_excel(writer, sheet_name="Mapa_Comparativo", index=False)
+        df_amostras_limpo.to_excel(writer, sheet_name="Memoria_Calculo_Amostras", index=False)
+        df_nota_limpo.to_excel(writer, sheet_name="Nota_Tecnica_CRFBA", index=False)
 
         fill = PatternFill(start_color="12355B", end_color="12355B", fill_type="solid")
         font = Font(color="FFFFFF", bold=True)
