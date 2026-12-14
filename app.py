@@ -144,10 +144,20 @@ def preparar_tabela(df_raw):
 
 def buscar_pncp_online(termo, uf=""):
     url = "https://pncp.gov.br/api/search/"
-    params = {"q": termo, "tipos_documento": "edital", "pagina": 1, "tam_pagina": 30}
+    params = {
+        "q": termo,
+        "tipos_documento": "edital",
+        "pagina": 1,
+        "tam_pagina": 30
+    }
     if uf:
         params["ufs"] = uf.upper()
-    r = requests.get(url, params=params, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept": "application/json, text/plain, */*",
+        "Referer": "https://pncp.gov.br/"
+    }
+    r = requests.get(url, params=params, headers=headers, timeout=20)
     r.raise_for_status()
     linhas = []
     for it in r.json().get("items", []):
@@ -173,37 +183,37 @@ def buscar_comprasgov_online(catmat, uf=""):
     if not cod:
         return pd.DataFrame()
     url = "https://dadosabertos.compras.gov.br/modulo-pesquisa-preco/1_consultarMaterial"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept": "application/json"
+    }
     for params in [
         {"pagina": 1, "tamanhoPagina": 100, "codigoItemCatalogo": cod},
         {"pagina": 1, "tamanhoPagina": 100, "tipo": "codigoItemCatalogo", "codigo": cod}
     ]:
-        try:
-            r = requests.get(url, params=params, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
-            if r.status_code == 200 and r.content:
-                regs = r.json().get("resultado", [])
-                if regs:
-                    linhas = []
-                    for reg in regs:
-                        u = str(reg.get("estado") or reg.get("uf") or "").strip().upper()
-                        if uf and u and u != uf.upper():
-                            continue
-                        p = parse_valor(reg.get("precoUnitario") or reg.get("valorUnitario") or 0)
-                        if p > 0:
-                            linhas.append({
-                                "Compor": True,
-                                "Item": str(reg.get("descricaoItem") or f"CATMAT {cod}")[:100],
-                                "Data Pub.": str(reg.get("dataResultado") or reg.get("dataCompra") or "")[:10],
-                                "UF": u,
-                                "Órgão": str(reg.get("nomeUasg") or reg.get("nomeOrgao") or ""),
-                                "Qtd": reg.get("quantidade", 1),
-                                "Unid.": str(reg.get("siglaUnidadeFornecimento") or "Unidade"),
-                                "Valor_Num": p,
-                                "Fornecedor": str(reg.get("nomeFornecedor") or ""),
-                                "Link PNCP": "https://pesquisaprecos.compras.gov.br/"
-                            })
-                    return pd.DataFrame(linhas)
-        except Exception:
-            continue
+        r = requests.get(url, params=params, headers=headers, timeout=20)
+        if r.status_code == 200 and r.content:
+            regs = r.json().get("resultado", [])
+            linhas = []
+            for reg in regs:
+                u = str(reg.get("estado") or reg.get("uf") or "").strip().upper()
+                if uf and u and u != uf.upper():
+                    continue
+                p = parse_valor(reg.get("precoUnitario") or reg.get("valorUnitario") or 0)
+                if p > 0:
+                    linhas.append({
+                        "Compor": True,
+                        "Item": str(reg.get("descricaoItem") or f"CATMAT {cod}")[:100],
+                        "Data Pub.": str(reg.get("dataResultado") or reg.get("dataCompra") or "")[:10],
+                        "UF": u,
+                        "Órgão": str(reg.get("nomeUasg") or reg.get("nomeOrgao") or ""),
+                        "Qtd": reg.get("quantidade", 1),
+                        "Unid.": str(reg.get("siglaUnidadeFornecimento") or "Unidade"),
+                        "Valor_Num": p,
+                        "Fornecedor": str(reg.get("nomeFornecedor") or ""),
+                        "Link PNCP": "https://pesquisaprecos.compras.gov.br/"
+                    })
+            return pd.DataFrame(linhas)
     return pd.DataFrame()
 
 def calcular_stats(df_ok):
