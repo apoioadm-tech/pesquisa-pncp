@@ -7,7 +7,6 @@ import requests
 import pandas as pd
 import streamlit as st
 from PIL import Image
-from fpdf import FPDF
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -18,15 +17,11 @@ from docx.oxml.ns import nsdecls
 LOGO_CRFBA_URL = "https://www.crf-ba.org.br/wp-content/uploads/2022/05/CRF-BA-Logotipo_Prancheta1-3.png"
 
 st.set_page_config(
-    page_title="Mapa de Preços CRF-BA — PNCP & Compras.gov.br",
+    page_title="Pesquisa de Preços — CRF-BA",
     page_icon="🏛️",
-    layout="wide",
-    initial_sidebar_state="expanded"
+    layout="wide"
 )
 
-# ==========================================================
-# TEMA CLARO INSTITUCIONAL (CORES DA LOGO DO CRF-BA)
-# ==========================================================
 st.markdown("""
 <style>
     .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
@@ -37,37 +32,29 @@ st.markdown("""
         background-color: #FFFFFF !important;
         border-right: 1px solid #CBD5E1 !important;
     }
-    [data-testid="stSidebar"] *, .stApp label, .stApp p, .stApp span, .stApp div {
-        color: #0F172A;
-    }
-    input, textarea, [data-baseweb="select"] > div, [data-testid="stFileUploaderDropzone"] {
-        background-color: #FFFFFF !important;
-        color: #0F172A !important;
-        border-color: #CBD5E1 !important;
-    }
-    .crfba-header {
-        background-color: #FFFFFF !important;
+    .topo-box {
+        background-color: #FFFFFF;
         border: 1px solid #CBD5E1;
         border-left: 6px solid #0F2E52;
         border-radius: 8px;
         padding: 14px 18px;
-        margin-bottom: 14px;
+        margin-bottom: 12px;
     }
-    .crfba-title {
-        color: #0F2E52 !important;
-        font-size: 1.35rem;
+    .topo-titulo {
+        color: #0F2E52;
+        font-size: 1.3rem;
         font-weight: 700;
         margin: 0;
     }
-    .crfba-sub {
-        color: #175275 !important;
-        font-size: 0.92rem;
+    .topo-sub {
+        color: #175275;
+        font-size: 0.9rem;
         margin: 2px 0 0 0;
     }
 </style>
 """, unsafe_allow_html=True)
 
-TABELA_EXEMPLO_CSV = """Data Pub.,UF,Órgão,Qtd,Unid.,Valor Unit. Homologado,Fornecedor,Link PNCP
+DADOS_INICIAIS = """Data Pub.,UF,Órgão,Qtd,Unid.,Valor Unit. Homologado,Fornecedor,Link PNCP
 04/12/2026,BA,Fundo Estadual de Saúde do Estado da Bahia,6,Un,"R$ 699,65",PSJTECH Com Varejista Especializado de E e Serv de Informática Eireli,https://pncp.gov.br/editais/05816630000152/2026/9318
 23/11/2026,SE,Conselho Regional de Fisioterapia e Terapia Ocupacional da 17ª Região - CREFITO-17,2,Unidade,"R$ 1.690,00",Marcus Vinicius Ramos Seixas,https://pncp.gov.br/editais/31687131000112/2026/14
 17/11/2026,PB,João Pessoa Assembleia Legislativa,2,Unidade,"R$ 1.107,55",Campos Equipamentos e Refrigeração Ltda,https://pncp.gov.br/editais/09283912000192/2026/103
@@ -89,12 +76,15 @@ TABELA_EXEMPLO_CSV = """Data Pub.,UF,Órgão,Qtd,Unid.,Valor Unit. Homologado,Fo
 17/03/2026,BA,Conselho Regional de Engenharia e Agronomia da Bahia - CREA-BA,1,Unidade,"R$ 1.299,00",Manprime Soluções Ltda,https://pncp.gov.br/editais/15233026000157/2026/49
 08/01/2026,BA,Conselho Regional de Engenharia e Agronomia da Bahia - CREA-BA,2,Unidade,"R$ 1.124,00",Global Fixtech Comércio e Serviços de Informática Ltda,https://pncp.gov.br/editais/15233026000157/2025/125"""
 
-def parse_moeda(val):
-    if pd.isna(val):
+def brl(v):
+    return "R$ " + f"{float(v or 0.0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+def parse_valor(v):
+    if pd.isna(v):
         return 0.0
-    if isinstance(val, (int, float)):
-        return float(val)
-    s = re.sub(r"[^\d,.-]", "", str(val).strip())
+    if isinstance(v, (int, float)):
+        return float(v)
+    s = re.sub(r"[^\d,.-]", "", str(v).strip())
     if "," in s and "." in s:
         s = s.replace(".", "").replace(",", ".")
     elif "," in s:
@@ -104,19 +94,10 @@ def parse_moeda(val):
     except Exception:
         return 0.0
 
-def brl(v):
-    return "R$ " + f"{float(v or 0.0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-
-def limpar_latin1(txt):
-    s = str(txt or "")
-    for k, v in {"—": "-", "–": "-", "“": '"', "”": '"', "’": "'", "≤": "<=", "≥": ">="}.items():
-        s = s.replace(k, v)
-    return s.encode("latin-1", "replace").decode("latin-1")
-
 @st.cache_data(ttl=86400, show_spinner=False)
-def baixar_logo_crfba():
+def carregar_logo():
     try:
-        r = requests.get(LOGO_CRFBA_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
+        r = requests.get(LOGO_CRFBA_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=8)
         if r.status_code == 200 and r.content:
             img = Image.open(io.BytesIO(r.content)).convert("RGBA")
             bg = Image.new("RGB", img.size, (255, 255, 255))
@@ -128,11 +109,9 @@ def baixar_logo_crfba():
         pass
     return None
 
-def normalizar_csv_ou_tabela(df_raw):
+def preparar_tabela(df_raw):
     df = df_raw.copy()
     df.columns = [str(c).replace("\ufeff", "").strip() for c in df.columns]
-
-    # Caso seja o export bruto de contratações do PNCP
     if "Descrição do Objeto da Contratação" in df.columns and "Valor Unit. Homologado" not in df.columns:
         out = pd.DataFrame({
             "Compor": True,
@@ -142,13 +121,13 @@ def normalizar_csv_ou_tabela(df_raw):
             "Órgão": df.get("Razão Social do Órgão/Entidade da Contratação", ""),
             "Qtd": 1,
             "Unid.": "Unidade",
-            "Valor_Num": df.get("Valor Total Homologado da Contratação", 0).apply(parse_moeda),
+            "Valor_Num": df.get("Valor Total Homologado da Contratação", 0).apply(parse_valor),
             "Fornecedor": "",
             "Link PNCP": df.get("Link para detalhamento da Contratação no Portal", "")
         })
         return out
 
-    col_val = "Valor Unit. Homologado" if "Valor Unit. Homologado" in df.columns else df.columns[min(5, len(df.columns)-1)]
+    col_val = "Valor Unit. Homologado" if "Valor Unit. Homologado" in df.columns else df.columns[min(5, len(df.columns) - 1)]
     out = pd.DataFrame({
         "Compor": True,
         "Item": df.get("Item", "Purificador de água"),
@@ -157,14 +136,40 @@ def normalizar_csv_ou_tabela(df_raw):
         "Órgão": df.get("Órgão", ""),
         "Qtd": df.get("Qtd", 1),
         "Unid.": df.get("Unid.", "Unidade"),
-        "Valor_Num": df[col_val].apply(parse_moeda),
+        "Valor_Num": df[col_val].apply(parse_valor),
         "Fornecedor": df.get("Fornecedor", ""),
         "Link PNCP": df.get("Link PNCP", "")
     })
     return out.drop_duplicates(subset=["Órgão", "Data Pub.", "Valor_Num", "Fornecedor"]).reset_index(drop=True)
 
-def buscar_comprasgov_catmat(codigo_catmat, uf=""):
-    cod = re.sub(r"\D", "", str(codigo_catmat or ""))
+def buscar_pncp_online(termo, uf=""):
+    url = "https://pncp.gov.br/api/search/"
+    params = {"q": termo, "tipos_documento": "edital", "pagina": 1, "tam_pagina": 30}
+    if uf:
+        params["ufs"] = uf.upper()
+    r = requests.get(url, params=params, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+    r.raise_for_status()
+    linhas = []
+    for it in r.json().get("items", []):
+        val = parse_valor(it.get("valor_global") or 0)
+        link_rel = str(it.get("item_url") or "")
+        link = f"https://pncp.gov.br{link_rel}" if link_rel.startswith("/") else link_rel
+        linhas.append({
+            "Compor": True,
+            "Item": str(it.get("description") or it.get("title") or termo)[:100],
+            "Data Pub.": str(it.get("data_publicacao_pncp") or "")[:10],
+            "UF": str(it.get("uf") or ""),
+            "Órgão": str(it.get("orgao_nome") or ""),
+            "Qtd": 1,
+            "Unid.": "Unidade",
+            "Valor_Num": val,
+            "Fornecedor": "",
+            "Link PNCP": link
+        })
+    return pd.DataFrame(linhas)
+
+def buscar_comprasgov_online(catmat, uf=""):
+    cod = re.sub(r"\D", "", str(catmat or ""))
     if not cod:
         return pd.DataFrame()
     url = "https://dadosabertos.compras.gov.br/modulo-pesquisa-preco/1_consultarMaterial"
@@ -173,22 +178,22 @@ def buscar_comprasgov_catmat(codigo_catmat, uf=""):
         {"pagina": 1, "tamanhoPagina": 100, "tipo": "codigoItemCatalogo", "codigo": cod}
     ]:
         try:
-            r = requests.get(url, params=params, headers={"User-Agent": "Mozilla/5.0"}, timeout=25)
+            r = requests.get(url, params=params, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
             if r.status_code == 200 and r.content:
                 regs = r.json().get("resultado", [])
                 if regs:
                     linhas = []
                     for reg in regs:
-                        u_reg = str(reg.get("estado") or reg.get("uf") or "").strip().upper()
-                        if uf and u_reg and u_reg != uf.upper():
+                        u = str(reg.get("estado") or reg.get("uf") or "").strip().upper()
+                        if uf and u and u != uf.upper():
                             continue
-                        p = parse_moeda(reg.get("precoUnitario") or reg.get("valorUnitario") or 0)
+                        p = parse_valor(reg.get("precoUnitario") or reg.get("valorUnitario") or 0)
                         if p > 0:
                             linhas.append({
                                 "Compor": True,
-                                "Item": str(reg.get("descricaoItem") or f"CATMAT {cod}")[:80],
+                                "Item": str(reg.get("descricaoItem") or f"CATMAT {cod}")[:100],
                                 "Data Pub.": str(reg.get("dataResultado") or reg.get("dataCompra") or "")[:10],
-                                "UF": u_reg,
+                                "UF": u,
                                 "Órgão": str(reg.get("nomeUasg") or reg.get("nomeOrgao") or ""),
                                 "Qtd": reg.get("quantidade", 1),
                                 "Unid.": str(reg.get("siglaUnidadeFornecimento") or "Unidade"),
@@ -201,40 +206,18 @@ def buscar_comprasgov_catmat(codigo_catmat, uf=""):
             continue
     return pd.DataFrame()
 
-def calcular_estatisticas(df_sel):
-    if df_sel.empty:
-        return {"n": 0, "min": 0.0, "max": 0.0, "media": 0.0, "mediana": 0.0, "std_s": 0.0, "cv_s": 0.0}
-    vals = df_sel["Valor_Num"].astype(float)
-    n = len(vals)
-    media = float(vals.mean())
-    mediana = float(vals.median())
-    std_s = float(vals.std(ddof=1)) if n > 1 else 0.0
-    cv_s = (std_s / media * 100.0) if media > 0 else 0.0
-    return {
-        "n": n,
-        "min": float(vals.min()),
-        "max": float(vals.max()),
-        "media": media,
-        "mediana": mediana,
-        "std_s": std_s,
-        "cv_s": cv_s
-    }
+def calcular_stats(df_ok):
+    if df_ok.empty:
+        return {"n": 0, "min": 0.0, "max": 0.0, "media": 0.0, "mediana": 0.0, "std": 0.0, "cv": 0.0}
+    v = df_ok["Valor_Num"].astype(float)
+    n = len(v)
+    media = float(v.mean())
+    mediana = float(v.median())
+    std = float(v.std(ddof=1)) if n > 1 else 0.0
+    cv = (std / media * 100.0) if media > 0 else 0.0
+    return {"n": n, "min": float(v.min()), "max": float(v.max()), "media": media, "mediana": mediana, "std": std, "cv": cv}
 
-def gerar_justificativa_texto(objeto, cotacao_alvo, stats, df_sel):
-    orgaos_qtd = df_sel["Órgão"].nunique() if not df_sel.empty else 0
-    ref_sugerida = stats["mediana"] if stats["cv_s"] > 25.0 else stats["media"]
-    criterio_nome = "Mediana (CV > 25%)" if stats["cv_s"] > 25.0 else "Média (CV <= 25%)"
-    return (
-        f"A presente pesquisa de preços instrui a contratação de '{objeto}', em observância ao art. 23 da Lei nº 14.133/2021 "
-        f"e à IN SEGES/ME nº 65/2021. Foram reunidas {stats['n']} amostras válidas provenientes de {orgaos_qtd} órgãos/fontes, "
-        f"apurando-se menor preço de {brl(stats['min'])}, maior preço de {brl(stats['max'])}, média de {brl(stats['media'])}, "
-        f"mediana de {brl(stats['mediana'])} e coeficiente de variação (CV) de {stats['cv_s']:.2f}%. "
-        f"O parâmetro estatístico indicado pelo critério de dispersão é {brl(ref_sugerida)} ({criterio_nome}). "
-        f"Para o valor pretendido/cotado de {brl(cotacao_alvo)}, registra-se a comparação frente às referências apuradas "
-        f"e a necessidade de conferir especificações técnicas, unidade de fornecimento e condições de entrega/instalação nos autos."
-    )
-
-def gerar_docx_relatorio(titulo, objeto, processo, stats, df_sel, justificativa, logo_bytes):
+def gerar_docx(titulo, objeto, stats, df_ok, justificativa, logo_bytes):
     tmp_logo = None
     if logo_bytes:
         f = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
@@ -243,73 +226,42 @@ def gerar_docx_relatorio(titulo, objeto, processo, stats, df_sel, justificativa,
         tmp_logo = f.name
     try:
         doc = Document()
-        sec = doc.sections[0]
-        sec.top_margin = Inches(0.7)
-        sec.bottom_margin = Inches(0.7)
-        sec.left_margin = Inches(0.7)
-        sec.right_margin = Inches(0.7)
-
         navy = RGBColor(15, 46, 82)
-        dark = RGBColor(30, 41, 59)
-
         if tmp_logo and os.path.exists(tmp_logo):
-            p_img = doc.add_paragraph()
-            p_img.add_run().add_picture(tmp_logo, width=Inches(1.4))
+            doc.add_paragraph().add_run().add_picture(tmp_logo, width=Inches(1.3))
+        p_t = doc.add_paragraph()
+        rt = p_t.add_run(f"CRF-BA — {titulo}")
+        rt.bold = True
+        rt.font.size = Pt(12)
+        rt.font.color.rgb = navy
 
-        p_h = doc.add_paragraph()
-        rh = p_h.add_run("CRF-BA | SETOR DE COMPRAS — MAPA COMPARATIVO E MEMÓRIA DE CÁLCULO")
-        rh.bold = True
-        rh.font.size = Pt(12)
-        rh.font.color.rgb = navy
+        doc.add_paragraph(f"Objeto: {objeto} | Emitido em: {datetime.now().strftime('%d/%m/%Y %H:%M')}")
 
-        p_info = doc.add_paragraph(
-            f"Título: {titulo} | Processo: {processo or 'A informar'} | Emitido em: {datetime.now().strftime('%d/%m/%Y %H:%M')}\n"
-            f"Objeto: {objeto}"
-        )
-        p_info.runs[0].font.size = Pt(9.5)
-        p_info.runs[0].font.color.rgb = dark
-
-        doc.add_heading("1. Amostras Selecionadas", level=2)
-        tbl = doc.add_table(rows=len(df_sel) + 1, cols=6)
+        tbl = doc.add_table(rows=len(df_ok) + 1, cols=5)
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
-        hdrs = ["Data", "UF", "Órgão", "Fornecedor", "Qtd/Unid.", "Valor Unit."]
-        for j, h in enumerate(hdrs):
-            cell = tbl.rows[0].cells[j]
-            cell._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="0F2E52"/>'))
-            run = cell.paragraphs[0].add_run(h)
-            run.bold = True
-            run.font.size = Pt(8.5)
-            run.font.color.rgb = RGBColor(255, 255, 255)
+        for j, h in enumerate(["Data", "UF", "Órgão", "Fornecedor", "Valor Unit."]):
+            c = tbl.rows[0].cells[j]
+            c._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="0F2E52"/>'))
+            r = c.paragraphs[0].add_run(h)
+            r.bold = True
+            r.font.size = Pt(8.5)
+            r.font.color.rgb = RGBColor(255, 255, 255)
+        for i, (_, row) in enumerate(df_ok.iterrows(), start=1):
+            vals = [str(row.get("Data Pub.", "")), str(row.get("UF", "")), str(row.get("Órgão", ""))[:45], str(row.get("Fornecedor", ""))[:35], brl(row.get("Valor_Num", 0))]
+            for j, val in enumerate(vals):
+                r = tbl.rows[i].cells[j].paragraphs[0].add_run(val)
+                r.font.size = Pt(8)
 
-        for i, (_, r) in enumerate(df_sel.iterrows(), start=1):
-            vals = [
-                str(r.get("Data Pub.", "")),
-                str(r.get("UF", "")),
-                str(r.get("Órgão", ""))[:45],
-                str(r.get("Fornecedor", ""))[:38],
-                f"{r.get('Qtd', 1)} {r.get('Unid.', '')}",
-                brl(r.get("Valor_Num", 0))
-            ]
-            for j, v in enumerate(vals):
-                run = tbl.rows[i].cells[j].paragraphs[0].add_run(v)
-                run.font.size = Pt(8)
-
-        doc.add_heading("2. Memória de Cálculo (IN SEGES/ME nº 65/2021, Art. 3º, VII)", level=2)
-        mc_txt = (
-            f"Amostras válidas (n): {stats['n']}\n"
-            f"Menor preço: {brl(stats['min'])} | Maior preço: {brl(stats['max'])}\n"
-            f"Média aritmética: {brl(stats['media'])} (soma dos valores dividida por n)\n"
-            f"Mediana: {brl(stats['mediana'])} (valor central do conjunto ordenado)\n"
-            f"Desvio padrão amostral (s, n-1): {brl(stats['std_s'])}\n"
-            f"Coeficiente de variação (CV = s / média): {stats['cv_s']:.2f}%"
+        doc.add_heading("Memória de Cálculo", level=2)
+        doc.add_paragraph(
+            f"Amostras: {stats['n']} | Menor: {brl(stats['min'])} | Maior: {brl(stats['max'])}\n"
+            f"Média: {brl(stats['media'])} | Mediana: {brl(stats['mediana'])}\n"
+            f"Desvio Padrão (s): {brl(stats['std'])} | CV: {stats['cv']:.2f}%"
         )
-        p_mc = doc.add_paragraph(mc_txt)
-        p_mc.runs[0].font.size = Pt(9.5)
 
-        doc.add_heading("3. Justificativa de Pesquisa de Preços", level=2)
+        doc.add_heading("Justificativa", level=2)
         p_j = doc.add_paragraph(justificativa)
         p_j.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-        p_j.runs[0].font.size = Pt(9.5)
 
         buf = io.BytesIO()
         doc.save(buf)
@@ -321,255 +273,168 @@ def gerar_docx_relatorio(titulo, objeto, processo, stats, df_sel, justificativa,
             except Exception:
                 pass
 
-def gerar_pdf_relatorio(titulo, objeto, stats, df_sel, justificativa, logo_bytes):
-    tmp_logo = None
+if "df_tabela" not in st.session_state:
+    st.session_state["df_tabela"] = preparar_tabela(pd.read_csv(io.StringIO(DADOS_INICIAIS)))
+
+logo_bytes = carregar_logo()
+c_logo, c_cab = st.columns([1, 5])
+with c_logo:
     if logo_bytes:
-        f = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
-        f.write(logo_bytes)
-        f.close()
-        tmp_logo = f.name
-    try:
-        pdf = FPDF(orientation="P", unit="mm", format="A4")
-        pdf.set_margins(10, 10, 10)
-        pdf.set_auto_page_break(auto=True, margin=14)
-        pdf.add_page()
-        if tmp_logo and os.path.exists(tmp_logo):
-            try:
-                pdf.image(tmp_logo, x=10, y=10, w=32)
-                pdf.set_xy(46, 10)
-            except Exception:
-                pdf.set_xy(10, 10)
-        else:
-            pdf.set_xy(10, 10)
-
-        pdf.set_font("Helvetica", "B", 11)
-        pdf.cell(0, 6, limpar_latin1(f"CRF-BA | {titulo[:65]}"), ln=True)
-        pdf.set_x(46 if (tmp_logo and os.path.exists(tmp_logo)) else 10)
-        pdf.set_font("Helvetica", "", 8.5)
-        pdf.cell(0, 5, limpar_latin1(f"Emitido em {datetime.now().strftime('%d/%m/%Y %H:%M')} | Objeto: {objeto[:75]}"), ln=True)
-        pdf.set_y(28)
-
-        pdf.set_font("Helvetica", "B", 9)
-        pdf.multi_cell(190, 5, limpar_latin1(
-            f"Amostras: {stats['n']} | Menor: {brl(stats['min'])} | Media: {brl(stats['media'])} | "
-            f"Mediana: {brl(stats['mediana'])} | Maior: {brl(stats['max'])} | CV: {stats['cv_s']:.2f}%"
-        ), border=1)
-        pdf.ln(3)
-
-        for idx, (_, r) in enumerate(df_sel.iterrows(), start=1):
-            if pdf.get_y() > 265:
-                pdf.add_page()
-            pdf.set_font("Helvetica", "B", 8)
-            pdf.multi_cell(190, 4.5, limpar_latin1(
-                f"{idx}. {str(r.get('Órgão',''))[:55]} ({r.get('UF','')}) - {brl(r.get('Valor_Num',0))}"
-            ), border="TLR")
-            pdf.set_font("Helvetica", "", 7.5)
-            pdf.multi_cell(190, 4.2, limpar_latin1(
-                f"Data: {r.get('Data Pub.','')} | Qtd: {r.get('Qtd',1)} {r.get('Unid.','')} | Forn: {str(r.get('Fornecedor',''))[:45]} | Link: {r.get('Link PNCP','')}"
-            ), border="BLR")
-            pdf.ln(1.5)
-
-        if pdf.get_y() > 240:
-            pdf.add_page()
-        pdf.set_font("Helvetica", "B", 9)
-        pdf.cell(0, 6, limpar_latin1("Justificativa e Memoria de Calculo:"), ln=True)
-        pdf.set_font("Helvetica", "", 8)
-        pdf.multi_cell(190, 4.5, limpar_latin1(justificativa))
-
-        out = pdf.output(dest="S")
-        return out.encode("latin-1") if isinstance(out, str) else bytes(out)
-    finally:
-        if tmp_logo and os.path.exists(tmp_logo):
-            try:
-                os.unlink(tmp_logo)
-            except Exception:
-                pass
-
-# ==========================================================
-# ESTADO INICIAL
-# ==========================================================
-if "df_base" not in st.session_state:
-    st.session_state["df_base"] = normalizar_csv_ou_tabela(pd.read_csv(io.StringIO(TABELA_EXEMPLO_CSV)))
-
-logo_bytes = baixar_logo_crfba()
-
-# Cabeçalho institucional em modo claro
-col_l, col_t = st.columns([1, 5])
-with col_l:
-    if logo_bytes:
-        st.image(logo_bytes, width=145)
-with col_t:
+        st.image(logo_bytes, width=140)
+with c_cab:
     st.markdown("""
-    <div class="crfba-header">
-        <p class="crfba-title">CRF-BA — Pesquisa de Preços e Mapa Comparativo</p>
-        <p class="crfba-sub">Fluxo rápido para PNCP e Compras.gov.br • Lei nº 14.133/2021 e IN SEGES/ME nº 65/2021</p>
+    <div class="topo-box">
+        <p class="topo-titulo">CRF-BA — Pesquisa de Preços (PNCP e Compras.gov.br)</p>
+        <p class="topo-sub">Busque, filtre, calcule média/mediana/CV e baixe o relatório pronto em 3 passos</p>
     </div>
     """, unsafe_allow_html=True)
 
-# Barra lateral com filtros rápidos e reset
-with st.sidebar:
-    st.header("Filtros Rápidos")
-    if st.button("🧹 Limpar / Resetar Filtros", use_container_width=True):
-        st.session_state["filtro_min"] = 0.0
-        st.session_state["filtro_uf"] = []
-        st.session_state["filtro_texto"] = ""
-        st.session_state["max_por_orgao"] = 0
-        st.rerun()
+# ETAPA 1: Onde digitar o termo de busca e aplicar filtros
+st.markdown("### 1. Onde buscar e filtrar")
+b1, b2, b3, b4 = st.columns([2.5, 1.2, 1.2, 1])
+termo_busca = b1.text_input("Termo de busca ou código CATMAT:", placeholder="Ex.: purificador de agua, bebedouro ou 602309")
+fonte_busca = b2.selectbox("Fonte da busca:", ["Filtrar tabela atual", "PNCP (online)", "Compras.gov.br (CATMAT)"])
+valor_min = b3.number_input("Valor mínimo (R$):", min_value=0.0, value=0.0, step=50.0)
+max_orgao = b4.number_input("Máx. por órgão:", min_value=0, value=0, step=1)
 
-    valor_min = st.number_input("Valor Unitário Mínimo (R$):", min_value=0.0, value=st.session_state.get("filtro_min", 1000.0), step=50.0, key="filtro_min")
-    ufs_disp = sorted([u for u in st.session_state["df_base"]["UF"].dropna().unique() if str(u).strip()])
-    ufs_sel = st.multiselect("Filtrar UF (vazio = todas):", ufs_disp, default=st.session_state.get("filtro_uf", []), key="filtro_uf")
-    termo_txt = st.text_input("Buscar texto (órgão/fornecedor/item):", value=st.session_state.get("filtro_texto", ""), key="filtro_texto")
-    max_orgao = st.number_input("Máx. amostras por órgão (0 = sem limite):", min_value=0, value=st.session_state.get("max_por_orgao", 0), step=1, key="max_por_orgao")
+f1, f2, f3 = st.columns([1.5, 1.5, 2])
+ufs_disp = sorted([u for u in st.session_state["df_tabela"]["UF"].dropna().unique() if str(u).strip()])
+ufs_filtro = f1.multiselect("UF:", ufs_disp)
+arq_csv = f2.file_uploader("Ou subir CSV / Excel:", type=["csv", "xlsx"])
 
-    st.divider()
-    st.subheader("Compras.gov.br (CATMAT)")
-    cod_catmat = st.text_input("Código CATMAT (ex.: 602309):")
-    if st.button("Buscar CATMAT no Compras.gov.br", use_container_width=True) and cod_catmat.strip():
-        with st.spinner("Consultando Compras.gov.br..."):
-            df_gov = buscar_comprasgov_catmat(cod_catmat.strip(), uf=ufs_sel[0] if len(ufs_sel) == 1 else "")
-            if not df_gov.empty:
-                st.session_state["df_base"] = pd.concat([st.session_state["df_base"], df_gov], ignore_index=True).drop_duplicates(subset=["Órgão", "Data Pub.", "Valor_Num", "Fornecedor"])
-                st.success(f"{len(df_gov)} registros adicionados!")
-                st.rerun()
-            else:
-                st.warning("Nenhum registro retornado para esse código CATMAT.")
-
-# Passo 1: Carregar CSV / Planilha ou adicionar cotação manual
-st.subheader("1. Carregar Dados (CSV do PNCP / Planilha) ou Cotação Local")
-c_up, c_man = st.columns([1.2, 1])
-
-with c_up:
-    arq_up = st.file_uploader("Suba um CSV do PNCP ou planilha (.xlsx / .csv):", type=["csv", "xlsx"])
-    if arq_up is not None and st.button("Carregar Arquivo"):
-        df_lido = pd.read_csv(arq_up, sep=None, engine="python") if arq_up.name.endswith(".csv") else pd.read_excel(arq_up)
-        st.session_state["df_base"] = normalizar_csv_ou_tabela(df_lido)
-        st.success(f"{len(st.session_state['df_base'])} linhas carregadas!")
-        st.rerun()
-
-with c_man:
-    with st.form("form_cotacao_local"):
-        st.caption("Adicionar cotação direta / orçamento local")
-        m1, m2, m3 = st.columns(3)
-        m_org = m1.text_input("Órgão / Fornecedor", value="CRF-BA — Orçamento Local")
-        m_forn = m2.text_input("Fornecedor / CNPJ", value="Altadimensão (01.585.586/0001-66)")
-        m_val = m3.number_input("Valor Unit. (R$)", min_value=0.01, value=1299.00, step=10.0)
-        if st.form_submit_button("Incluir Cotação"):
-            nova = pd.DataFrame([{
-                "Compor": True,
-                "Item": "Purificador de água",
-                "Data Pub.": datetime.now().strftime("%d/%m/%Y"),
-                "UF": "BA",
-                "Órgão": m_org,
-                "Qtd": 1,
-                "Unid.": "Unidade",
-                "Valor_Num": float(m_val),
-                "Fornecedor": m_forn,
-                "Link PNCP": "Orçamento Anexo"
-            }])
-            st.session_state["df_base"] = pd.concat([st.session_state["df_base"], nova], ignore_index=True)
+with f3:
+    st.write("")
+    st.write("")
+    c_btn1, c_btn2 = st.columns(2)
+    if c_btn1.button("🔍 Buscar / Aplicar", type="primary", use_container_width=True):
+        try:
+            if fonte_busca == "PNCP (online)" and termo_busca.strip():
+                df_new = buscar_pncp_online(termo_busca.strip(), ufs_filtro[0] if len(ufs_filtro) == 1 else "")
+                if not df_new.empty:
+                    st.session_state["df_tabela"] = df_new
+            elif fonte_busca == "Compras.gov.br (CATMAT)" and termo_busca.strip():
+                df_new = buscar_comprasgov_online(termo_busca.strip(), ufs_filtro[0] if len(ufs_filtro) == 1 else "")
+                if not df_new.empty:
+                    st.session_state["df_tabela"] = df_new
             st.rerun()
+        except Exception as e:
+            st.warning(f"Não foi possível consultar online agora ({e}). Use o CSV do PNCP ou os filtros da tabela.")
 
-# Aplicar filtros na base
-df_view = st.session_state["df_base"].copy()
+    if c_btn2.button("🧹 Limpar filtros", use_container_width=True):
+        st.session_state["df_tabela"] = preparar_tabela(pd.read_csv(io.StringIO(DADOS_INICIAIS)))
+        st.rerun()
+
+if arq_csv is not None and st.button("📥 Carregar arquivo enviado"):
+    df_up = pd.read_csv(arq_csv, sep=None, engine="python") if arq_csv.name.endswith(".csv") else pd.read_excel(arq_csv)
+    st.session_state["df_tabela"] = preparar_tabela(df_up)
+    st.rerun()
+
+# Aplica filtros sobre a tabela
+df_filt = st.session_state["df_tabela"].copy()
+if fonte_busca == "Filtrar tabela atual" and termo_busca.strip():
+    t = termo_busca.strip().lower()
+    df_filt = df_filt[
+        df_filt["Item"].astype(str).str.lower().str.contains(t, na=False)
+        | df_filt["Órgão"].astype(str).str.lower().str.contains(t, na=False)
+        | df_filt["Fornecedor"].astype(str).str.lower().str.contains(t, na=False)
+    ]
 if valor_min > 0:
-    df_view = df_view[df_view["Valor_Num"] >= valor_min]
-if ufs_sel:
-    df_view = df_view[df_view["UF"].isin(ufs_sel)]
-if termo_txt.strip():
-    t = termo_txt.strip().lower()
-    mask_t = (
-        df_view["Órgão"].astype(str).str.lower().str.contains(t, na=False)
-        | df_view["Fornecedor"].astype(str).str.lower().str.contains(t, na=False)
-        | df_view["Item"].astype(str).str.lower().str.contains(t, na=False)
-    )
-    df_view = df_view[mask_t]
-if max_orgao > 0 and not df_view.empty:
-    df_view = df_view.groupby("Órgão", sort=False).head(int(max_orgao))
+    df_filt = df_filt[df_filt["Valor_Num"] >= valor_min]
+if ufs_filtro:
+    df_filt = df_filt[df_filt["UF"].isin(ufs_filtro)]
+if max_orgao > 0 and not df_filt.empty:
+    df_filt = df_filt.groupby("Órgão", sort=False).head(int(max_orgao))
 
-st.subheader("2. Curadoria da Cesta (Marque ou Desmarque Linhas)")
-if df_view.empty:
-    st.info("Nenhuma amostra corresponde aos filtros atuais. Ajuste os filtros na barra lateral ou clique em Limpar / Resetar Filtros.")
-    df_editado = df_view
+# ETAPA 2: Curadoria e cotação local
+st.markdown("### 2. Escolher cotações e incluir orçamento local")
+with st.expander("➕ Adicionar cotação local / fornecedor"):
+    m1, m2, m3 = st.columns(3)
+    m_org = m1.text_input("Órgão / Fornecedor", value="CRF-BA — Cotação Local")
+    m_forn = m2.text_input("Fornecedor / CNPJ", value="Altadimensão (01.585.586/0001-66)")
+    m_val = m3.number_input("Valor unitário (R$)", min_value=0.01, value=1299.00, step=10.0)
+    if st.button("Adicionar na lista"):
+        nova = pd.DataFrame([{
+            "Compor": True, "Item": termo_busca.strip() or "Purificador de água",
+            "Data Pub.": datetime.now().strftime("%d/%m/%Y"), "UF": "BA",
+            "Órgão": m_org, "Qtd": 1, "Unid.": "Unidade",
+            "Valor_Num": float(m_val), "Fornecedor": m_forn, "Link PNCP": "Orçamento Anexo"
+        }])
+        st.session_state["df_tabela"] = pd.concat([st.session_state["df_tabela"], nova], ignore_index=True)
+        st.rerun()
+
+if df_filt.empty:
+    st.info("Nenhuma linha encontrada com esses filtros. Clique em **Limpar filtros** ou reduza o valor mínimo.")
+    df_edit = df_filt
 else:
-    df_editado = st.data_editor(
-        df_view,
+    df_edit = st.data_editor(
+        df_filt,
         use_container_width=True,
         hide_index=True,
         column_config={
             "Compor": st.column_config.CheckboxColumn("Compõe?", default=True),
             "Valor_Num": st.column_config.NumberColumn("Valor Unit. (R$)", format="R$ %.2f"),
-            "Link PNCP": st.column_config.LinkColumn("Link PNCP", display_text="Abrir Link")
+            "Link PNCP": st.column_config.LinkColumn("Link PNCP", display_text="Abrir")
         }
     )
 
-df_compoe = df_editado[df_editado["Compor"] == True].copy() if not df_editado.empty else pd.DataFrame()
-stats = calcular_estatisticas(df_compoe)
+df_ok = df_edit[df_edit["Compor"] == True].copy() if not df_edit.empty else pd.DataFrame()
+stats = calcular_stats(df_ok)
 
-st.subheader("3. Mapa Comparativo, Memória de Cálculo e Justificativa")
+# ETAPA 3: Resultado, memória de cálculo, justificativa e download
+st.markdown("### 3. Resultado, memória de cálculo e justificativa")
 k1, k2, k3, k4, k5 = st.columns(5)
-k1.metric("Amostras Válidas", stats["n"])
+k1.metric("Amostras", stats["n"])
 k2.metric("Menor Preço", brl(stats["min"]))
 k3.metric("Média", brl(stats["media"]))
 k4.metric("Mediana", brl(stats["mediana"]))
-k5.metric("CV (Amostral)", f"{stats['cv_s']:.2f}%")
+k5.metric("CV", f"{stats['cv']:.2f}%")
 
-p1, p2, p3 = st.columns(3)
-titulo_pesq = p1.text_input("Título da Pesquisa:", value="Aquisição de Purificador de Água")
-processo_pesq = p2.text_input("Nº do Processo:", value="")
-cotacao_alvo = p3.number_input("Preço Pretendido / Cotado (R$):", min_value=0.0, value=1299.00, step=10.0)
-objeto_pesq = st.text_input("Objeto / Especificação:", value="Purificador de água (água gelada e natural)")
+c_tit, c_obj, c_cot = st.columns([1.5, 2, 1])
+titulo_doc = c_tit.text_input("Título:", value="Pesquisa de Preços — CRF-BA")
+objeto_doc = c_obj.text_input("Objeto:", value=termo_busca.strip() or "Aquisição de purificador de água")
+preco_cot = c_cot.number_input("Preço cotado (R$):", min_value=0.0, value=1299.00, step=10.0)
 
-justificativa_gerada = gerar_justificativa_texto(objeto_pesq, cotacao_alvo, stats, df_compoe)
-justificativa_final = st.text_area("Justificativa (gerada automaticamente pelo código — editável):", value=justificativa_gerada, height=130)
+ref_txt = "Mediana" if stats["cv"] > 25.0 else "Média"
+ref_val = stats["mediana"] if stats["cv"] > 25.0 else stats["media"]
+just_padrao = (
+    f"Pesquisa de preços para '{objeto_doc}', nos termos da Lei nº 14.133/2021 (art. 23) e da IN SEGES/ME nº 65/2021, "
+    f"com {stats['n']} amostras válidas (menor: {brl(stats['min'])}; maior: {brl(stats['max'])}; média: {brl(stats['media'])}; "
+    f"mediana: {brl(stats['mediana'])}; CV: {stats['cv']:.2f}%). Parâmetro indicativo pelo CV: {ref_txt} ({brl(ref_val)}). "
+    f"Preço cotado de referência: {brl(preco_cot)}."
+)
+just_texto = st.text_area("Justificativa (editável):", value=just_padrao, height=100)
 
-st.markdown("**Memória de Cálculo (IN SEGES/ME nº 65/2021, Art. 3º, VII):**")
 st.code(
     f"n = {stats['n']} | Menor = {brl(stats['min'])} | Maior = {brl(stats['max'])}\n"
-    f"Média = {brl(stats['media'])} | Mediana = {brl(stats['mediana'])}\n"
-    f"Desvio Padrão (s, n-1) = {brl(stats['std_s'])} | CV = {stats['cv_s']:.2f}%",
+    f"Média = {brl(stats['media'])} | Mediana = {brl(stats['mediana'])} | Desvio Padrão (s) = {brl(stats['std'])} | CV = {stats['cv']:.2f}%",
     language="text"
 )
 
-if not df_compoe.empty:
-    d1, d2, d3 = st.columns(3)
-    docx_bytes = gerar_docx_relatorio(titulo_pesq, objeto_pesq, processo_pesq, stats, df_compoe, justificativa_final, logo_bytes)
+if not df_ok.empty:
+    d1, d2 = st.columns(2)
+    docx_data = gerar_docx(titulo_doc, objeto_doc, stats, df_ok, just_texto, logo_bytes)
     d1.download_button(
-        "📝 Baixar Relatório Completo (.docx)",
-        data=docx_bytes,
-        file_name=f"pesquisa_precos_{datetime.now().strftime('%Y%m%d')}.docx",
+        "📝 Baixar Relatório em Word (.docx)",
+        data=docx_data,
+        file_name=f"pesquisa_precos_crfba_{datetime.now().strftime('%Y%m%d')}.docx",
         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         type="primary",
         use_container_width=True
     )
 
-    pdf_bytes = gerar_pdf_relatorio(titulo_pesq, objeto_pesq, stats, df_compoe, justificativa_final, logo_bytes)
-    d2.download_button(
-        "📑 Baixar Relatório (.pdf)",
-        data=pdf_bytes,
-        file_name=f"pesquisa_precos_{datetime.now().strftime('%Y%m%d')}.pdf",
-        mime="application/pdf",
-        use_container_width=True
-    )
-
-    buf_xlsx = io.BytesIO()
-    df_resumo = pd.DataFrame([{
-        "Objeto": objeto_pesq,
-        "Amostras": stats["n"],
-        "Menor Preço (R$)": round(stats["min"], 2),
-        "Média (R$)": round(stats["media"], 2),
-        "Mediana (R$)": round(stats["mediana"], 2),
-        "Maior Preço (R$)": round(stats["max"], 2),
-        "Desvio Padrão (R$)": round(stats["std_s"], 2),
-        "CV (%)": round(stats["cv_s"], 2)
+    buf_x = io.BytesIO()
+    df_map = pd.DataFrame([{
+        "Objeto": objeto_doc, "Amostras": stats["n"], "Menor (R$)": round(stats["min"], 2),
+        "Média (R$)": round(stats["media"], 2), "Mediana (R$)": round(stats["mediana"], 2),
+        "Maior (R$)": round(stats["max"], 2), "CV (%)": round(stats["cv"], 2)
     }])
-    with pd.ExcelWriter(buf_xlsx, engine="openpyxl") as writer:
-        df_resumo.to_excel(writer, sheet_name="Mapa_Comparativo", index=False)
-        df_compoe.to_excel(writer, sheet_name="Amostras_Selecionadas", index=False)
-    d3.download_button(
-        "📊 Baixar Mapa Excel (.xlsx)",
-        data=buf_xlsx.getvalue(),
-        file_name=f"mapa_comparativo_{datetime.now().strftime('%Y%m%d')}.xlsx",
+    with pd.ExcelWriter(buf_x, engine="openpyxl") as writer:
+        df_map.to_excel(writer, sheet_name="Mapa_Comparativo", index=False)
+        df_ok.to_excel(writer, sheet_name="Amostras", index=False)
+    d2.download_button(
+        "📊 Baixar Mapa em Excel (.xlsx)",
+        data=buf_x.getvalue(),
+        file_name=f"mapa_comparativo_crfba_{datetime.now().strftime('%Y%m%d')}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         use_container_width=True
     )
