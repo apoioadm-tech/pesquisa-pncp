@@ -197,6 +197,16 @@ def buscar_itens_linhas_pncp(df_linhas, item_num=1, palavras_excluir=""):
     status.empty()
     return pd.DataFrame(amostras)
 
+def limpar_pdf(texto):
+    t = str(texto or "")
+    trocas = {
+        "—": "-", "–": "-", "“": '"', "”": '"', "’": "'", "•": "-",
+        "🟢": "[OK]", "🟡": "[ATENCAO]", "🔴": "[PENDENTE]", "⚠️": "[!]"
+    }
+    for k, v in trocas.items():
+        t = t.replace(k, v)
+    return t.encode("latin-1", "replace").decode("latin-1")
+
 def gerar_pdf_simples_crfba(info, df_amostras, logo_bytes):
     tmp_logo = None
     if logo_bytes:
@@ -210,13 +220,20 @@ def gerar_pdf_simples_crfba(info, df_amostras, logo_bytes):
         pdf.set_auto_page_break(auto=True, margin=14)
         pdf.add_page()
         if tmp_logo and os.path.exists(tmp_logo):
-            pdf.image(tmp_logo, x=10, y=10, w=34)
-            pdf.set_xy(48, 10)
+            try:
+                pdf.image(tmp_logo, x=10, y=10, w=34)
+                pdf.set_xy(48, 10)
+            except Exception:
+                pdf.set_xy(10, 10)
+        else:
+            pdf.set_xy(10, 10)
+
         pdf.set_font("Helvetica", "B", 11)
-        pdf.cell(0, 6, "CRF-BA | RELATORIO DE PESQUISA DE PRECOS", ln=True)
+        pdf.cell(0, 6, limpar_pdf("CRF-BA | RELATORIO DE PESQUISA DE PRECOS"), ln=True)
         pdf.set_font("Helvetica", "", 8.5)
-        pdf.set_xy(48 if tmp_logo else 10, 16)
-        pdf.cell(0, 5, f"Emitido em: {datetime.now().strftime('%d/%m/%Y %H:%M')} | Titulo: {info['titulo'][:60]}", ln=True)
+        pdf.set_x(48 if (tmp_logo and os.path.exists(tmp_logo)) else 10)
+        titulo_seguro = limpar_pdf(info.get("titulo", ""))[:60]
+        pdf.cell(0, 5, limpar_pdf(f"Emitido em: {datetime.now().strftime('%d/%m/%Y %H:%M')} | Titulo: {titulo_seguro}"), ln=True)
         pdf.set_y(28)
 
         if not df_amostras.empty:
@@ -224,15 +241,17 @@ def gerar_pdf_simples_crfba(info, df_amostras, logo_bytes):
             if not ativas.empty:
                 p = ativas["Valor Unitário (R$)"]
                 pdf.set_font("Helvetica", "B", 9)
-                pdf.cell(0, 6, f"Amostras: {len(p)} | Menor: {moeda_br(p.min())} | Media: {moeda_br(p.mean())} | Mediana: {moeda_br(p.median())}", ln=True)
+                pdf.cell(0, 6, limpar_pdf(f"Amostras: {len(p)} | Menor: {moeda_br(p.min())} | Media: {moeda_br(p.mean())} | Mediana: {moeda_br(p.median())}"), ln=True)
                 pdf.ln(2)
             for idx, (_, r) in enumerate(df_amostras.iterrows(), start=1):
                 if pdf.get_y() > 265:
                     pdf.add_page()
                 pdf.set_font("Helvetica", "B", 8)
-                pdf.multi_cell(190, 4.5, f"{idx}. {str(r.get('Órgão / UASG',''))[:65]} ({r.get('UF','')}) - {moeda_br(r.get('Valor Unitário (R$)',0))}", border="TLR")
+                cab_linha = limpar_pdf(f"{idx}. {str(r.get('Órgão / UASG',''))[:65]} ({r.get('UF','')}) - {moeda_br(r.get('Valor Unitário (R$)',0))}")
+                pdf.multi_cell(190, 4.5, cab_linha, border="TLR")
                 pdf.set_font("Helvetica", "", 7.5)
-                pdf.multi_cell(190, 4.2, f"Item: {str(r.get('Descrição Encontrada',''))[:130]} | Marca: {r.get('Marca') or '-'} | Link: {r.get('Link PNCP / Compra') or '-'}", border="BLR")
+                det_linha = limpar_pdf(f"Item: {str(r.get('Descrição Encontrada',''))[:130]} | Marca: {r.get('Marca') or '-'} | Link: {r.get('Link PNCP / Compra') or '-'}")
+                pdf.multi_cell(190, 4.2, det_linha, border="BLR")
                 pdf.ln(1.5)
         out = pdf.output(dest="S")
         return out.encode("latin-1") if isinstance(out, str) else bytes(out)
